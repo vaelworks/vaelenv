@@ -1,0 +1,6 @@
+{
+  "packages": {
+    "acme/runtime": "1.2.3",
+    "brew:jq": "latest"
+  }
+}

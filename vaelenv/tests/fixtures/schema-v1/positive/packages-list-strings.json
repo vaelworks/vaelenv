@@ -1,0 +1,7 @@
+{
+  "packages": [
+    "acme/runtime@1.2.3",
+    "brew:jq@1.7.0",
+    "./local/tool.vpkg"
+  ]
+}

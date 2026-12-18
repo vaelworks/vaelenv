@@ -1,0 +1,17 @@
+{
+  "packages": {
+    "acme/jq": {
+      "source": {
+        "type": "ospm",
+        "provider": "brew",
+        "package": "jq"
+      },
+      "scope": "project",
+      "ensure": "present",
+      "os": [
+        "macos",
+        "linux"
+      ]
+    }
+  }
+}

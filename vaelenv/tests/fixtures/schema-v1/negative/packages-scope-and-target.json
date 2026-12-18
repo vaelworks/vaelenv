@@ -1,0 +1,9 @@
+{
+  "packages": [
+    {
+      "id": "acme/tool",
+      "scope": "project",
+      "target": "user"
+    }
+  ]
+}

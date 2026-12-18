@@ -1,0 +1,8 @@
+{
+  "env": {
+    "TOKEN": {
+      "value": "x",
+      "secret": true
+    }
+  }
+}

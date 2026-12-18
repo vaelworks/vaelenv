@@ -1,0 +1,9 @@
+{
+  "packages": [
+    {
+      "id": "acme/tool",
+      "package": "acme/tool",
+      "target": "user"
+    }
+  ]
+}

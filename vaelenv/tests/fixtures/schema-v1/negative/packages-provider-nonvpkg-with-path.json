@@ -1,0 +1,10 @@
+{
+  "packages": [
+    {
+      "id": "acme/tool",
+      "provider": "brew",
+      "package": "jq",
+      "path": "./jq"
+    }
+  ]
+}

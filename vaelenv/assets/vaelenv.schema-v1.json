@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Vaelenv portable config schema v1",
+  "description": "Common data subset shared by vaelenv declarations. This schema describes data, not JavaScript execution. Acceptance does NOT imply that any host accepts, preserves or supports a value: each host keeps its own semantic validator (for example Vaelget MachineProfile), loading policy and budgets. Root objects are open for host-owned sections; the portable packages subset is closed and checked.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "schema_version": { "const": 1 },
+    "project": { "$ref": "#/$defs/project" },
+    "env": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "packages": { "$ref": "#/$defs/packages" }
+  },
+  "allOf": [
+    {
+      "description": "schemaVersion and its alias schema_version must not both be present; a second value is never discarded.",
+      "not": { "required": ["schemaVersion", "schema_version"] }
+    }
+  ],
+  "$defs": {
+    "nonEmptyString": { "type": "string", "minLength": 1 },
+    "project": {
+      "type": "object",
+      "description": "Optional portable project metadata. Known fields are string-typed; additional fields are host-owned extensions and are not checked here.",
+      "additionalProperties": true,
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "name": { "$ref": "#/$defs/nonEmptyString" },
+        "version": { "$ref": "#/$defs/nonEmptyString" },
+        "description": { "type": "string" }
+      }
+    },
+    "installScope": {
+      "description": "Only scope words with the same meaning in every current host are portable. 'global' is excluded: machine-wide in Vaelget, user-scoped in Vaelhearth. 'host'/'system' are host synonyms outside the subset.",
+      "enum": ["project", "user", "machine"]
+    },
+    "targetOsName": { "enum": ["linux", "macos", "windows", "any"] },
+    "targetOs": {
+      "anyOf": [
+        { "$ref": "#/$defs/targetOsName" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/targetOsName" }
+        }
+      ]
+    },
+    "packageSourceVpkg": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "vpkg" },
+        "package": { "$ref": "#/$defs/nonEmptyString" },
+        "path": { "$ref": "#/$defs/nonEmptyString" },
+        "registry": { "$ref": "#/$defs/nonEmptyString" }
+      }
+    },
+    "packageSourceOspm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "provider", "package"],
+      "properties": {
+        "type": { "const": "ospm" },
+        "provider": { "$ref": "#/$defs/nonEmptyString" },
+        "package": { "$ref": "#/$defs/nonEmptyString" }
+      }
+    },
+    "packageSource": {
+      "anyOf": [
+        { "$ref": "#/$defs/packageSourceVpkg" },
+        { "$ref": "#/$defs/packageSourceOspm" }
+      ]
+    },
+    "packageSpec": {
+      "type": "object",
+      "description": "Detailed portable package request. Known fields only. Context-free shape, types and exclusivity are checked here; contextual semantics (identifier derivation, map-key agreement, provider and per-provider scope support, shorthand parsing) remain with the host semantic validator.",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/nonEmptyString" },
+        "source": { "$ref": "#/$defs/packageSource" },
+        "provider": { "$ref": "#/$defs/nonEmptyString" },
+        "package": { "$ref": "#/$defs/nonEmptyString" },
+        "path": { "$ref": "#/$defs/nonEmptyString" },
+        "registry": { "$ref": "#/$defs/nonEmptyString" },
+        "version": { "$ref": "#/$defs/nonEmptyString" },
+        "ensure": { "enum": ["present", "latest"] },
+        "scope": { "$ref": "#/$defs/installScope" },
+        "target": { "$ref": "#/$defs/installScope" },
+        "os": { "$ref": "#/$defs/targetOs" }
+      },
+      "allOf": [
+        {
+          "description": "Alias conflict: scope and target must not both be present.",
+          "not": { "required": ["scope", "target"] }
+        },
+        {
+          "description": "Exclusive source forms: a nested source and any flat provider/package/path/registry field must not both be present.",
+          "if": { "required": ["source"] },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["provider"] },
+                { "required": ["package"] },
+                { "required": ["path"] },
+                { "required": ["registry"] }
+              ]
+            }
+          }
+        },
+        {
+          "description": "A non-vpkg flat provider is the OSPM form and must not also carry vpkg-only path/registry fields.",
+          "if": {
+            "properties": { "provider": { "not": { "const": "vpkg" } } },
+            "required": ["provider"]
+          },
+          "then": {
+            "not": {
+              "anyOf": [{ "required": ["path"] }, { "required": ["registry"] }]
+            }
+          }
+        }
+      ]
+    },
+    "packages": {
+      "description": "Optional and non-null when present. List order and exact version-request strings are preserved by hosts that support them. There is no implicit translation from a host 'tools' section: 'tools' is a host-owned root section, not a portable alias.",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              { "type": "string", "minLength": 1, "pattern": "\\S" },
+              { "$ref": "#/$defs/packageSpec" }
+            ]
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              { "type": "string", "minLength": 1, "pattern": "\\S" },
+              { "$ref": "#/$defs/packageSpec" }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

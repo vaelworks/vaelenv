@@ -1,0 +1,18 @@
+[package]
+name = "vaelenv"
+description = "Ordered vaelenv entry discovery and versioned vael:env authoring assets (inert ESM shim, ambient types, portable JSON schema); no loading or execution"
+# 0.0.0-alpha.0 is the first published version of a new crate.
+version = "0.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/neotales/rs-vaelenv"
+authors = ["x0craft"]
+readme = "README.md"
+keywords = ["vaelenv", "config", "discovery"]
+categories = ["development-tools"]
+
+[dependencies]
+
+[lints]
+workspace = true

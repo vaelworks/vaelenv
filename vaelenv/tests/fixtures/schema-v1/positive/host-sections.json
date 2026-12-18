@@ -1,0 +1,14 @@
+{
+  "packages": [
+    "acme/tool@1.0.0"
+  ],
+  "tasks": {
+    "bootstrap": "true"
+  },
+  "context": "prod",
+  "vaults": [
+    {
+      "name": "main"
+    }
+  ]
+}

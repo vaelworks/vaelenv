@@ -1,0 +1,12 @@
+{
+  "packages": [
+    {
+      "id": "acme/tool",
+      "source": {
+        "type": "vpkg",
+        "package": "acme/tool",
+        "registry": "acme"
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["vaelenv"]
+# The single library. Listing it keeps a bare `cargo test` at the repository
+# root explicit for this virtual manifest.
+default-members = ["vaelenv"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "warn"
+private_intra_doc_links = "warn"
+
+[workspace.lints.clippy]
+all = "warn"
+pedantic = "warn"

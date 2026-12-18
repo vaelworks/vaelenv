@@ -1,0 +1,8 @@
+{
+  "packages": [
+    {
+      "id": "acme/tool",
+      "reboot": "if_required"
+    }
+  ]
+}

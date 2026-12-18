@@ -1,0 +1,8 @@
+{
+  "packages": [
+    {
+      "id": "acme/tool",
+      "arch": "x86_64"
+    }
+  ]
+}

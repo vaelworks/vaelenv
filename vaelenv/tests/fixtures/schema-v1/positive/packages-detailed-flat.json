@@ -1,0 +1,11 @@
+{
+  "packages": [
+    {
+      "id": "acme/macos-only-tool",
+      "provider": "brew",
+      "package": "hidden-tool",
+      "os": "macos",
+      "version": "1.0.0"
+    }
+  ]
+}

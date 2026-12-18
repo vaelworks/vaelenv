@@ -1,0 +1,11 @@
+{
+  "packages": [
+    {
+      "id": "acme/tool",
+      "source": {
+        "type": "ospm",
+        "provider": "brew"
+      }
+    }
+  ]
+}

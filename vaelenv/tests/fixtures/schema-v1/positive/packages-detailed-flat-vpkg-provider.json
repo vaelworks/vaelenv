@@ -1,0 +1,11 @@
+{
+  "packages": [
+    {
+      "id": "acme/tool",
+      "provider": "vpkg",
+      "package": "acme/tool",
+      "registry": "acme",
+      "ensure": "latest"
+    }
+  ]
+}

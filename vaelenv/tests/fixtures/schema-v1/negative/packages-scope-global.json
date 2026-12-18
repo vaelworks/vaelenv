@@ -1,0 +1,8 @@
+{
+  "packages": [
+    {
+      "id": "acme/tool",
+      "scope": "global"
+    }
+  ]
+}
