@@ -31,12 +31,23 @@ search with the candidate path attached. A probe result authorizes
 nothing: loading stays yours.
 
 ```rust
-use std::path::Path;
+use std::path::PathBuf;
 
 use vaelenv::{probe_regular_file, EntryNames};
 
+// Discovery requires a platform-absolute directory on every OS
+// (a Unix-style "/project" is only root-relative on Windows).
+let root = if cfg!(windows) {
+    PathBuf::from("C:\\")
+} else {
+    PathBuf::from("/")
+};
+
 let entry = EntryNames::PORTABLE_V1
-    .find_up(Path::new("/project/sub/dir"), probe_regular_file)
+    .find_up(
+        &root.join("project").join("sub").join("dir"),
+        probe_regular_file,
+    )
     .expect("probe does not fail");
 ```
 

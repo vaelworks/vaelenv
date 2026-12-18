@@ -20,12 +20,18 @@ Runtime and type integration tests belong to that adapter work.
 An evaluation can produce declarations through two different doors:
 
 1. **Legacy registration** — a host module that registers or merges
-   declarations as a side effect (for example Vaelhearth's
-   `vael:hearth`, whose default-object fallback runs only when no
-   registration happened), or legacy global helpers with host-specific
-   wrapping semantics (for example Vaelget's global/`vaelget:config`
-   `definePackages`, which wraps a machine profile — unlike the
-   identity `vael:env` helper of the same name).
+   declarations **as a side effect during evaluation** (for example
+   Vaelhearth's `vael:hearth`, whose default-object fallback runs only
+   when no registration happened). Only side-effect registration
+   counts for the tracking policy below. Return-value wrappers are
+   not registration: Vaelget's global/`vaelget:config` helpers (for
+   example `definePackages`, which wraps a machine profile — unlike
+   the identity `vael:env` helper of the same name) merely return a
+   value the host later extracts from an export, so calling one, on
+   its own, does not set `legacy_registered`. Likewise, loading the
+   inert shim under Vaelget's temporary `vael:hearth` compatibility
+   alias registers nothing at all — it is a portable-shim load
+   (`portable_loaded`), never a legacy registration.
 2. **Portable export** — a default (or, per host precedence, named)
    export from a file whose evaluation loaded the inert `vael:env`
    shim.
@@ -59,10 +65,21 @@ inspecting declaration values.
   imports the shim sets this bit even if the entry file never names
   it. The host sets the bit in its module-resolution path when it
   serves the shim content — it does not need a modified shim.
-- **`legacy_registered`** — any legacy registration API was invoked
-  at any point during evaluation (order relative to other bits does
-  not matter; factories that only resolve after evaluation must be
-  awaited and re-checked before ingestion).
+- **`legacy_registered`** — a legacy **side-effect** registration API
+  was invoked at any point during evaluation: an API that mutates
+  host-owned registry/collector state as a side effect of the call
+  (Vaelhearth's `vael:hearth` register/merge methods are the model).
+  Order relative to other bits does not matter; factories that only
+  resolve after evaluation must be awaited and re-checked before
+  ingestion. This bit is *not* set by: loading the inert shim under
+  any specifier (including Vaelget's `vael:hearth` alias for it);
+  calling any identity helper; or calling a return-value wrapper or
+  factory on its own (including Vaelget's global/`vaelget:config`
+  `define*` helpers), since those produce a value for export
+  extraction rather than registering anything. Counting wrappers or
+  the inert alias as registration would falsely reject ordinary
+  Vaelget portable files, so adapters must keep the distinction
+  exact: side effect, or it does not count.
 - **`default_present`** — the evaluated module namespace has a
   `default` binding. Presence of the binding is the test, not
   truthiness of its value.
@@ -177,10 +194,12 @@ adopting this crate must not change these behaviours:
 - `apply` infers project scope at the file's parent only when no
   explicit scope is given; recognized names default to the `packages`
   section.
-- Hermetic VFS evaluation **registers the inert `vael:env` shim**
-  (the portable example must load) while the privileged `vael:os/env`
-  specifier is blocked; named export beats default/config for the
-  requested section; factories and dotted section paths supported.
+- Hermetic VFS evaluation **installs the inert `vael:env` shim in its
+  module registry** (the portable example must load; installing the
+  shim is not declaration registration and never sets
+  `legacy_registered`) while the privileged `vael:os/env` specifier
+  is blocked; named export beats default/config for the requested
+  section; factories and dotted section paths supported.
 - Global/`vaelget:config` `definePackages` wrapping is a different
   operation from `vael:env` identity `definePackages`.
 - Section extraction ignores sibling sections; static and script

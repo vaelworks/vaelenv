@@ -29,19 +29,30 @@ and lexical, missing candidates are skipped, and real probe errors
 come back with the candidate path.
 
 ```rust
-use std::path::Path;
+use std::path::PathBuf;
 
 use vaelenv::{probe_regular_file, EntryNames, Format};
+
+// Discovery requires a platform-absolute directory on every OS
+// (a Unix-style "/project" is only root-relative on Windows).
+let root = if cfg!(windows) {
+    PathBuf::from("C:\\")
+} else {
+    PathBuf::from("/")
+};
 
 let names = EntryNames::new([
     ("vaelenv.yaml", Format::Yaml),
     (".vaelenv", Format::Dotenv),
 ])
 .expect("valid table");
-assert_eq!(names.classify(Path::new("/p/.vaelenv")), Some(Format::Dotenv));
+assert_eq!(
+    names.classify(&root.join("p").join(".vaelenv")),
+    Some(Format::Dotenv)
+);
 
 let entry = EntryNames::PORTABLE_V1
-    .find_up(Path::new("/project/sub"), probe_regular_file)
+    .find_up(&root.join("project").join("sub"), probe_regular_file)
     .expect("probe does not fail");
 ```
 
