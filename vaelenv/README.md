@@ -2,7 +2,7 @@
 
 Ordered `vaelenv` entry discovery and versioned `vael:env` authoring assets (inert ESM shim, ambient types, portable JSON schema), with no loading or execution.
 
-[![Neotales](https://github.com/neotales/brand/raw/main/assets/logo.png)](https://github.com/neotales/rs-vaelenv)
+[![Neotales](https://github.com/neotales/brand/raw/main/assets/logo.png)](https://github.com/vaelworks/vaelenv)
 
 <!-- badges: crates.io, docs.rs, CI. Add once the crate name and first version exist. -->
 

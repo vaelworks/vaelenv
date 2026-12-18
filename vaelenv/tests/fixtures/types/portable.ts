@@ -28,6 +28,12 @@ const packages = definePackages([
     os: "macos",
     version: "1.0.0",
   },
+  {
+    id: "acme/nested-tool",
+    source: { type: "ospm", provider: "brew", package: "jq" },
+    target: "machine",
+    os: ["macos", "linux"],
+  },
 ]);
 
 const env = defineEnv({ EDITOR: "nvim" });
@@ -36,7 +42,7 @@ const job = defineJob({ nightly: "true" });
 const context = defineContext({ name: "prod" });
 const vault = defineVault({ name: "main" });
 
-const config = defineConfig({ project, packages, env, task, job, context, vault });
+const config = defineConfig({ schemaVersion: 1, project, packages, env, task, job, context, vault });
 
 // Default export carries the same helper types.
 const fromDefault: typeof defineConfig = defaultExport.defineConfig;

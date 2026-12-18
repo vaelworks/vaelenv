@@ -23,11 +23,15 @@ pub const MODULE_SPECIFIER: &str = "vael:env";
 pub const MODULE_JS: &str = include_str!("../assets/vael-env.js");
 
 /// Standalone ambient TypeScript declarations for `vael:env`, describing
-/// the portable common subset. Include this once in a host's type
-/// output; a second inclusion (or a host declaration of the same
-/// module) is a duplicate. Type acceptance does not imply host
-/// acceptance — runtime/type integration with each host is adapter
-/// work and is not claimed by this crate.
+/// the portable common subset. Statically expressible schema v1
+/// conflicts (version marker, alias pairs, exclusive source forms)
+/// are encoded as type errors here; the remaining type/schema
+/// differences are documented in `docs/schema-v1.md` and pinned by the
+/// paired fixtures in `tests/fixtures/types/`. Include this once in a
+/// host's type output; a second inclusion (or a host declaration of
+/// the same module) is a duplicate. Type acceptance does not imply
+/// host acceptance — runtime/type integration with each host is
+/// adapter work and is not claimed by this crate.
 pub const MODULE_DTS: &str = include_str!("../assets/vael-env.d.ts");
 
 /// JSON Schema (draft 2020-12) for the v1 common data subset.

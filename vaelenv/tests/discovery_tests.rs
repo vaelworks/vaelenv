@@ -16,6 +16,28 @@ fn not_found() -> io::Error {
     io::Error::from(io::ErrorKind::NotFound)
 }
 
+/// Platform-absolute root without consulting the process current
+/// directory: `/` on Unix, the system drive (`C:\` by default) on
+/// Windows. A Unix-style `/project` is only root-relative on Windows
+/// and would correctly be rejected as non-absolute there.
+fn absolute_root() -> PathBuf {
+    if cfg!(windows) {
+        let drive = std::env::var_os("SystemDrive").unwrap_or_else(|| "C:".into());
+        let mut root = PathBuf::from(drive);
+        root.push("\\");
+        root
+    } else {
+        PathBuf::from("/")
+    }
+}
+
+/// Build a platform-absolute path from segments (`.`/`..` preserved).
+fn abs(segments: &[&str]) -> PathBuf {
+    segments
+        .iter()
+        .fold(absolute_root(), |path, segment| path.join(segment))
+}
+
 /// Set-backed probe: paths in `existing` are eligible regular files,
 /// everything else is missing.
 fn set_probe(existing: &HashSet<PathBuf>) -> impl FnMut(&Path) -> io::Result<bool> + '_ {
@@ -84,20 +106,20 @@ fn portable_v1_is_the_ten_ordered_names() {
 fn classify_matches_basename_not_suffix() {
     let names = EntryNames::PORTABLE_V1;
     assert_eq!(
-        names.classify(Path::new("/x/vaelenv.toml")),
+        names.classify(&abs(&["x", "vaelenv.toml"])),
         Some(Format::Toml)
     );
     assert_eq!(
-        names.classify(Path::new("/x/.vaelenv.yml")),
+        names.classify(&abs(&["x", ".vaelenv.yml"])),
         Some(Format::Yml)
     );
     // Supported suffix, unlisted basename: no classification.
-    assert_eq!(names.classify(Path::new("/x/other.toml")), None);
-    assert_eq!(names.classify(Path::new("/x/vaelenv.toml.bak")), None);
-    assert_eq!(names.classify(Path::new("/x/vaelenv")), None);
-    assert_eq!(names.classify(Path::new("/")), None);
+    assert_eq!(names.classify(&abs(&["x", "other.toml"])), None);
+    assert_eq!(names.classify(&abs(&["x", "vaelenv.toml.bak"])), None);
+    assert_eq!(names.classify(&abs(&["x", "vaelenv"])), None);
+    assert_eq!(names.classify(&absolute_root()), None);
     // Portable table has no bare-dotenv entry.
-    assert_eq!(names.classify(Path::new("/x/.vaelenv")), None);
+    assert_eq!(names.classify(&abs(&["x", ".vaelenv"])), None);
 }
 
 #[test]
@@ -105,14 +127,14 @@ fn custom_table_classifies_dotenv_by_pairing() {
     let names = EntryNames::new([("vaelenv.yaml", Format::Yaml), (".vaelenv", Format::Dotenv)])
         .expect("valid table");
     assert_eq!(
-        names.classify(Path::new("/p/.vaelenv")),
+        names.classify(Path::new("p/.vaelenv")),
         Some(Format::Dotenv)
     );
     assert_eq!(
-        names.classify(Path::new("/p/vaelenv.yaml")),
+        names.classify(Path::new("p/vaelenv.yaml")),
         Some(Format::Yaml)
     );
-    assert_eq!(names.classify(Path::new("/p/plain.env")), None);
+    assert_eq!(names.classify(Path::new("p/plain.env")), None);
     assert_eq!(Format::Dotenv.extension(), None);
     assert_eq!(Format::Dotenv.as_str(), "dotenv");
     assert_eq!(Format::from_extension("dotenv"), None);
@@ -162,12 +184,13 @@ fn in_dir_missing_first_candidate_continues() {
             _ => Ok(false),
         }
     };
+    let project = abs(&["project"]);
     let entry = EntryNames::PORTABLE_V1
-        .in_dir(Path::new("/project"), probe)
+        .in_dir(&project, probe)
         .expect("search succeeds")
         .expect("toml entry found");
-    assert_eq!(entry.root, Path::new("/project"));
-    assert_eq!(entry.path, Path::new("/project/vaelenv.toml"));
+    assert_eq!(entry.root, project);
+    assert_eq!(entry.path, project.join("vaelenv.toml"));
     assert_eq!(entry.format, Format::Toml);
     assert_eq!(entry.basename(), "vaelenv.toml");
     assert_eq!(probed.borrow().len(), 5); // vts, .vts, ts, .ts, toml
@@ -180,23 +203,25 @@ fn in_dir_other_probe_error_stops_with_candidate_path() {
         probed.push(path.to_path_buf());
         Err(io::Error::from(io::ErrorKind::PermissionDenied))
     };
+    let project = abs(&["project"]);
+    let first_candidate = project.join("vaelenv.vts");
     let error = EntryNames::PORTABLE_V1
-        .in_dir(Path::new("/project"), probe)
+        .in_dir(&project, probe)
         .expect_err("denied probe must fail the search");
     assert_eq!(error.kind(), DiscoveryErrorKind::Probe);
-    assert_eq!(error.path(), Path::new("/project/vaelenv.vts"));
+    assert_eq!(error.path(), first_candidate.as_path());
     assert_eq!(
         error.source().map(io::Error::kind),
         Some(io::ErrorKind::PermissionDenied)
     );
     match &error {
-        DiscoveryError::Probe { path, .. } => assert_eq!(path, Path::new("/project/vaelenv.vts")),
+        DiscoveryError::Probe { path, .. } => assert_eq!(path, &first_candidate),
         DiscoveryError::RelativePath { path } => {
             panic!("expected Probe error, got RelativePath for {path:?}")
         }
     }
     // Search stopped at the first candidate: nothing else was probed.
-    assert_eq!(probed, [PathBuf::from("/project/vaelenv.vts")]);
+    assert_eq!(probed, [first_candidate]);
 }
 
 #[test]
@@ -246,16 +271,16 @@ fn find_up_climbs_to_parent_when_child_has_no_entry() {
 
 #[test]
 fn find_up_is_lexical_and_preserves_dotdot() {
-    // Lexical ancestors of /a/b/../c include /a/b/.. before /a.
-    let existing: HashSet<PathBuf> = [PathBuf::from("/a/b/../vaelenv.toml")]
+    // Lexical ancestors of <root>/a/b/../c include <root>/a/b/.. before <root>/a.
+    let existing: HashSet<PathBuf> = [abs(&["a", "b", "..", "vaelenv.toml"])]
         .into_iter()
         .collect();
     let hit = EntryNames::PORTABLE_V1
-        .find_up(Path::new("/a/b/../c"), set_probe(&existing))
+        .find_up(&abs(&["a", "b", "..", "c"]), set_probe(&existing))
         .expect("search succeeds")
         .expect("lexical entry found");
-    assert_eq!(hit.root, Path::new("/a/b/.."));
-    assert_eq!(hit.path, Path::new("/a/b/../vaelenv.toml"));
+    assert_eq!(hit.root, abs(&["a", "b", ".."]));
+    assert_eq!(hit.path, abs(&["a", "b", "..", "vaelenv.toml"]));
 }
 
 #[test]
@@ -266,10 +291,10 @@ fn find_up_no_hit_probes_every_name_in_every_ancestor() {
         Ok(false)
     };
     let hit = EntryNames::PORTABLE_V1
-        .find_up(Path::new("/x/y"), probe)
+        .find_up(&abs(&["x", "y"]), probe)
         .expect("search succeeds");
     assert_eq!(hit, None);
-    // Ancestors of /x/y: /x/y, /x, / — ten names each.
+    // Ancestors of <root>/x/y: <root>/x/y, <root>/x, <root> — ten names each.
     assert_eq!(calls, 30);
 }
 
@@ -277,15 +302,15 @@ fn find_up_no_hit_probes_every_name_in_every_ancestor() {
 fn table_order_decides_within_a_directory() {
     let names = EntryNames::new([("zzz.toml", Format::Toml), ("aaa.yaml", Format::Yaml)])
         .expect("valid table");
-    let existing: HashSet<PathBuf> = ["/p/aaa.yaml", "/p/zzz.toml"]
+    let dir = abs(&["p"]);
+    let existing: HashSet<PathBuf> = [dir.join("aaa.yaml"), dir.join("zzz.toml")]
         .into_iter()
-        .map(PathBuf::from)
         .collect();
     let hit = names
-        .in_dir(Path::new("/p"), set_probe(&existing))
+        .in_dir(&dir, set_probe(&existing))
         .expect("search succeeds")
         .expect("first table entry wins");
-    assert_eq!(hit.path, Path::new("/p/zzz.toml"));
+    assert_eq!(hit.path, dir.join("zzz.toml"));
     assert_eq!(hit.format, Format::Toml);
 }
 

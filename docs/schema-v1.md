@@ -103,6 +103,39 @@ schema v1**, so a portable file cannot silently rely on them:
 Adapters may accept all of these in host files; the schema simply
 refuses to call them portable.
 
+## TypeScript parity — and its unavoidable limits
+
+`vael-env.d.ts` encodes every statically expressible rule above, and
+the paired fixtures pin the correspondence: each schema negative that
+TypeScript can express has a `@ts-expect-error` twin in
+`tests/fixtures/types/negative.ts` (named by its JSON fixture), and
+`tests/fixtures/types/portable.ts` is the positive twin. A real
+checker (`tsc --strict` or `deno check`, with the declarations included
+once) must accept the positive file, and must accept the negative file
+*only because* every annotated line errors — if a type change starts
+accepting one, the now-unused directive fails compilation.
+
+| Schema v1 rule | In the types? |
+| --- | --- |
+| `schemaVersion`/`schema_version`: literal `1`, never both | Yes — union of `never`-guarded variants in `VaelEnvConfig`. |
+| `scope`/`target` never both; enum scope values | Yes — scope-spelling union + `VaelEnvInstallScope`. |
+| Nested `source` exclusive with flat fields; closed source objects | Yes — source-spelling union + source union types. |
+| Non-`vpkg` flat `provider` with `path`/`registry` | Yes for literals (and variables narrowed to `"vpkg"`); see source-spelling union. |
+| `ensure` enum, `os` enum + nonempty list | Yes — `VaelEnvEnsure`, `VaelEnvTargetOs`, nonempty tuple list form. |
+| Closed detailed spec (unknown fields reject) | Yes for fresh object literals (excess-property checking). |
+| `packages` non-null, string/object items, `env` string values | Yes. |
+| Nonempty/non-whitespace strings (`minLength`, `pattern`) | **No** — TypeScript has no portable nonempty-string type in this API; schema-only. |
+| Duplicate `os` entries (`uniqueItems`) | No — schema-only. |
+| Shorthand grammar, map-key agreement, identifier derivation | No — host semantic validation (by design, types and schema alike). |
+| Rules arriving via variables, spreads, casts or `JSON.parse` | No — structural checking applies to fresh literals; the schema remains the runtime data contract for values from any source. |
+
+Do not widen the types to "fix" the unavoidable rows (for example
+branded nonempty strings or an index signature over the version
+fields): each would either break the portable authoring ergonomics
+or silently re-admit checked conflicts. The schema is authoritative
+for data; the types are authoritative for statically known authoring
+mistakes; hosts re-validate semantically regardless.
+
 ## Evolution
 
 Schema v1 is identified by the `SCHEMA_V1_JSON` constant and the

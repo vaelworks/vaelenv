@@ -27,37 +27,118 @@ An evaluation can produce declarations through two different doors:
    `definePackages`, which wraps a machine profile — unlike the
    identity `vael:env` helper of the same name).
 2. **Portable export** — a default (or, per host precedence, named)
-   export built from the inert `vael:env` helpers.
+   export from a file whose evaluation loaded the inert `vael:env`
+   shim.
 
-Rules for adapters:
+### Why provenance must be tracked, not inferred from the value
 
-- **Legacy-only evaluations keep today's behaviour exactly.**
-  Registration, merging, factories and fallback order are the host's.
-- **Portable-only evaluations keep today's extraction behaviour.**
-  For Vaelget that means the requested section's named export beats
-  the default/config value, factories and dotted paths keep working,
-  and sibling sections stay inert. For Vaelhearth that means the
-  default-object fallback applies because no registration occurred.
-- **Mixed evaluations are rejected, never silently merged or
-  discarded.** If one file evaluation both registers through a legacy
-  module *and* presents a portable `vael:env` default export, the
-  adapter must fail closed with a diagnostic naming the two sources
-  (not their values). Deterministic composition of the two is not
-  defined in v1: under Vaelhearth's fallback rule the portable default
-  would silently vanish, and silently merging would invent semantics
-  neither host has today.
+The shipped shim's helpers are the identity function:
+`defineConfig(obj)` returns `obj` itself. The exported value therefore
+carries **no tag, wrapper or helper identity** — `export default
+defineConfig(obj)` and `export default obj` are indistinguishable from
+the value alone, including when the value travelled through helper
+modules or factories. (The shim's *default export* is a frozen object
+holding the eight helper functions; that describes the module
+namespace, not values produced through it.) An adapter must **never**
+try to infer "this default came from `vael:env`" by inspecting the
+exported value, comparing function identities, or sniffing shapes.
+Provenance is a property of the evaluation, so it is tracked during
+evaluation instead:
+
+### Conservative tracking policy (the v1 rule)
+
+During one file evaluation the host loader records three bits. All
+three are properties the host already controls; none requires
+inspecting declaration values.
+
+- **`portable_loaded`** — the portable shim was resolved/loaded at
+  least once during this evaluation, under any specifier the host
+  installs it under (canonically `vael:env`; Vaelget also installs the
+  same content under its temporary `vael:hearth` alias, which counts).
+  Tracking covers the whole evaluation graph, so a helper module that
+  imports the shim sets this bit even if the entry file never names
+  it. The host sets the bit in its module-resolution path when it
+  serves the shim content — it does not need a modified shim.
+- **`legacy_registered`** — any legacy registration API was invoked
+  at any point during evaluation (order relative to other bits does
+  not matter; factories that only resolve after evaluation must be
+  awaited and re-checked before ingestion).
+- **`default_present`** — the evaluated module namespace has a
+  `default` binding. Presence of the binding is the test, not
+  truthiness of its value.
+
+Decision table:
+
+| portable_loaded | legacy_registered | default_present | Outcome |
+| --- | --- | --- | --- |
+| — | — | no default | Legacy behaviour unchanged (registration-only or named-export files ingest exactly as today). |
+| yes | yes | yes | **Reject** (mixed). Fail closed, diagnostic naming the two sources, never values. |
+| no | yes | yes | Legacy behaviour unchanged: registration is the sole ingestion and the default is ignored exactly as today — this is the legacy-only case the rule must preserve. |
+| yes | no | yes | Portable-only: extract the default under existing host precedence. |
+| yes | no | no | Portable-only named exports: existing host section extraction. |
+
+Rules and rationale:
+
+- **Legacy-only registration is preserved byte-for-byte**, including
+  the odd legacy shape "registers *and* exports a default that is
+  ignored": without the shim in the evaluation graph the new rule
+  never fires, so no legacy file changes meaning.
+- **Mixed evaluations are rejected, never merged or discarded.**
+  Under Vaelhearth's fallback rule the portable default would
+  silently vanish; silently merging would invent semantics neither
+  host has today. Rejection is the only option that discards nothing.
 - **`vael:env` is never an alias for a legacy module.** Vaelhearth
   must not alias `vael:env` to `vael:hearth`; the helpers have
   different effects. Vaelget's temporary `vael:hearth` compatibility
   alias for the portable shim stays until an explicit deprecation
-  policy replaces it, and is a Vaelget-only behaviour.
-- **Single ingestion.** Whatever source wins is ingested once. The
-  portable shim itself registers nothing, so double ingestion can only
-  be an adapter bug; adapters should assert it in their tests.
-- The portable helpers' identities are observable (all eight are the
-  same function and the default export is that same function, frozen),
-  so an adapter that needs provenance can compare function identity
-  against the shim it installed rather than guessing from shapes.
+  policy replaces it, and is a Vaelget-only behaviour. (Note the
+  asymmetry this creates for tracking: in Vaelget a file importing
+  `vael:hearth` *is* loading the portable shim, while in Vaelhearth
+  the same specifier is the registering module. Each host tracks the
+  specifiers it itself installs the shim under.)
+- **Single ingestion.** Whichever source the table selects is ingested
+  once; a second door must not be fallen through to afterwards. The
+  portable shim registers nothing, so double ingestion can only be an
+  adapter bug; adapters should assert it in their tests.
+
+### Ambiguity, limits and the fallback rule
+
+The tracking rule is deliberately conservative: it over-rejects
+rather than under-detects, and its remaining blind spots are explicit.
+
+- **False positive (accepted cost):** a file that loads the shim
+  anywhere in its graph, registers legacy declarations, and exports
+  any default — even a default built by hand that was never meant as
+  the portable declaration — is rejected. The author resolves it by
+  removing the shim import (or the registration); nothing is silently
+  dropped in the meantime. This is the price of not being able to
+  prove how the default value was produced.
+- **Transitive loads count:** `portable_loaded` is set by any module
+  in the evaluation graph, not just the entry file's direct imports.
+  A host whose loader cannot attribute transitive loads must use the
+  fallback rule below instead of claiming this one.
+- **Values copied out of the graph are out of scope:** if declaration
+  values are generated as text, cached from a previous evaluation, or
+  smuggled through channels outside the tracked module graph, the
+  bits say nothing about them. Hosts that permit such channels
+  (dynamic import after the ingestion decision, eval, cross-realm
+  cloning) must snapshot and re-check the bits at the single
+  ingestion point; a host that cannot do that must not offer the
+  portable door.
+- **Fallback rule for hosts without load tracking:** reject whenever
+  `legacy_registered && default_present`, regardless of
+  `portable_loaded`. Compatibility implication, stated plainly:
+  legacy files that register *and* export an ignored default start
+  failing until the dead default is removed. That breakage is why
+  the tracked rule is preferred where the loader supports it; a host
+  choosing the fallback must ship it as an explicit, release-noted
+  cutover, tested against genuinely mixed files *and* legacy-only
+  register-plus-default files before enabling it.
+- Adapter acceptance tests (host phase, not this crate) must cover
+  both genuinely mixed files (shim loaded + registration + default,
+  including via a helper module) and legacy-only files (registration
+  with ignored default and no shim in the graph), through the real
+  host loader.
 
 ## Discovery is not authorization
 
@@ -96,9 +177,10 @@ adopting this crate must not change these behaviours:
 - `apply` infers project scope at the file's parent only when no
   explicit scope is given; recognized names default to the `packages`
   section.
-- Hermetic VFS evaluation with `vael:os`/`vael:env` blocked; named
-  export beats default/config for the requested section; factories and
-  dotted section paths supported.
+- Hermetic VFS evaluation **registers the inert `vael:env` shim**
+  (the portable example must load) while the privileged `vael:os/env`
+  specifier is blocked; named export beats default/config for the
+  requested section; factories and dotted section paths supported.
 - Global/`vaelget:config` `definePackages` wrapping is a different
   operation from `vael:env` identity `definePackages`.
 - Section extraction ignores sibling sections; static and script
@@ -130,9 +212,15 @@ adopting this crate must not change these behaviours:
   overlay, denied probe, explicit-directory miss.
 - Identical TS, YAML and TOML declarations through both adapters,
   comparing ordered package requests before any lossy conversion.
-- Mixed legacy-registration + portable-default rejection, type-check
-  of named/default imports with the ambient declarations included
-  exactly once, and no duplicate `vael:env` declarations.
+- Mixed-source policy through the real host loader: genuinely mixed
+  files (shim loaded + legacy registration + default, including via a
+  helper module) reject, and legacy-only files (registration plus an
+  ignored default, no shim loaded) keep today's behaviour — tested
+  through Hearth before cutover, per the tracking policy above.
+- Vaelget module-security regression: `vael:env` imports evaluate
+  under the inert shim while `vael:os/env` stays blocked.
+- Type-check of named/default imports with the ambient declarations
+  included exactly once, and no duplicate `vael:env` declarations.
 - Downstream (Vaelworks) concurrency gates proving per-job executable
   and environment selection; selection alone is not workload
   isolation.

@@ -5,6 +5,16 @@
  * any host accepts or preserves a given value — each host keeps its own
  * semantic validator and policy.
  *
+ * Statically expressible schema v1 rules (version marker, alias
+ * conflicts, exclusive source forms, closed detailed specs, enums,
+ * nonempty `os` lists) are encoded in these types and exercised by the
+ * paired positive/negative fixtures under `tests/fixtures/types/`.
+ * The remaining type/schema differences are unavoidable in TypeScript
+ * (nonempty/whitespace string patterns, duplicate `os` entries,
+ * shorthand grammar, map-key semantics, and values that reach the
+ * helpers through variables, spreads or casts instead of fresh
+ * literals) and are enumerated in `docs/schema-v1.md`.
+ *
  * Include this file once in a host's type output. Including it twice, or
  * alongside a host declaration of the same `vael:env` module, produces
  * duplicate declarations.
@@ -66,42 +76,99 @@ declare module "vael:env" {
       };
 
   /**
-   * A detailed portable package request. Known fields only: host-only
-   * fields (`arch`, `dependsOn`, `reboot`, `acceptDemands`,
+   * Fields shared by every detailed-spec variant. Known fields only:
+   * host-only fields (`arch`, `dependsOn`, `reboot`, `acceptDemands`,
    * `sideBySide`, `ensure: "absent"`, …) are outside the common subset
-   * and are rejected by schema v1 so their absence of portability is
+   * and rejected by schema v1 so their absence of portability is
    * visible instead of silent. Semantic checks (identifier derivation,
    * map-key agreement, provider/scope support, shorthand parsing) stay
-   * with each host's validator.
+   * with each host's validator. Unavoidable type/schema differences
+   * (nonempty-string patterns, duplicate `os` values, values arriving
+   * through variables or casts rather than fresh literals) are listed
+   * in `docs/schema-v1.md`; schema v1 remains the runtime data
+   * contract.
    */
-  export interface VaelEnvPackageSpec {
+  export interface VaelEnvPackageSpecBase {
     /** Step/package identifier. In map form the key may supply it. */
     id?: string;
-    /** Nested source form; exclusive with the flat source fields. */
-    source?: VaelEnvPackageSource;
-    /**
-     * Flat provider shorthand. A non-`vpkg` provider is the OSPM form
-     * and must not also set `path` or `registry`.
-     */
-    provider?: string;
-    /** Flat package name (native id, or provider package with `provider`). */
-    package?: string;
-    /** Flat local package/manifest path (native form only). */
-    path?: string;
-    /** Flat registry name (native form only). */
-    registry?: string;
     /** Exact version request, preserved verbatim for the host to interpret. */
     version?: string;
     /** Desired presence (`present`/`latest` only in the portable subset). */
     ensure?: VaelEnvEnsure;
-    /** Install scope; mutually exclusive with its alias `target`. */
-    scope?: VaelEnvInstallScope;
-    /** Alias of `scope`; using both `scope` and `target` is a conflict. */
-    target?: VaelEnvInstallScope;
-    /** Operating system selector(s). */
-    os?: VaelEnvTargetOs | VaelEnvTargetOs[];
-    /** No other fields: unknown fields are outside the portable subset. */
+    /**
+     * Operating system selector(s). The list form is a nonempty tuple,
+     * so `os: []` is a type error exactly as schema v1 rejects it;
+     * duplicate entries are only rejected by the schema (see
+     * `docs/schema-v1.md`).
+     */
+    os?: VaelEnvTargetOs | readonly [VaelEnvTargetOs, ...VaelEnvTargetOs[]];
   }
+
+  /**
+   * Scope spelling: `scope`, its alias `target`, or neither — never
+   * both. Encoding the alias pair as a union makes
+   * `{ scope: "user", target: "machine" }` a type error, matching
+   * schema v1's conflict rule.
+   */
+  export type VaelEnvPackageScopeFields =
+    | { scope: VaelEnvInstallScope; target?: never }
+    | { target: VaelEnvInstallScope; scope?: never }
+    | { scope?: never; target?: never };
+
+  /**
+   * Source spelling: exactly one form per package.
+   *
+   * - Nested: `source` set, every flat field `never`.
+   * - Flat native with provider: `provider: "vpkg"`, flat fields free.
+   * - Flat with any other (or no) provider string: `path`/`registry`
+   *   are `never`, so a non-`vpkg` provider carrying them is a type
+   *   error. A dynamically typed `provider` variable combined with
+   *   `path`/`registry` therefore requires narrowing it to the
+   *   `"vpkg"` literal form — the same restriction schema v1 applies
+   *   at runtime.
+   * - Flat native without provider: `package`/`path`/`registry` free.
+   */
+  export type VaelEnvPackageSourceFields =
+    | {
+        source: VaelEnvPackageSource;
+        provider?: never;
+        package?: never;
+        path?: never;
+        registry?: never;
+      }
+    | {
+        source?: never;
+        provider: "vpkg";
+        package?: string;
+        path?: string;
+        registry?: string;
+      }
+    | {
+        source?: never;
+        provider?: string;
+        package?: string;
+        path?: never;
+        registry?: never;
+      }
+    | {
+        source?: never;
+        provider?: never;
+        package?: string;
+        path?: string;
+        registry?: string;
+      };
+
+  /**
+   * A detailed portable package request: the shared base plus exactly
+   * one scope-spelling variant and exactly one source-spelling
+   * variant. The statically expressible schema v1 conflicts (alias
+   * pairs, exclusive source forms, non-`vpkg` provider with
+   * `path`/`registry`) are type errors here, not just schema errors;
+   * see the paired fixtures under `tests/fixtures/types/`.
+   */
+  export type VaelEnvPackageSpec = VaelEnvPackageSpecBase &
+    VaelEnvPackageScopeFields &
+    VaelEnvPackageSourceFields;
 
   /**
    * Portable `packages` section: an ordered list of shorthand strings or
@@ -114,12 +181,25 @@ declare module "vael:env" {
     | Record<string, string | VaelEnvPackageSpec>;
 
   /**
+   * Schema version marker: `schemaVersion` or its alias
+   * `schema_version`, either spelling with the literal value `1`, or
+   * neither — never both, never any other value. As a union member of
+   * `VaelEnvConfig` this makes `schemaVersion: 2` and
+   * `{ schemaVersion: 1, schema_version: 1 }` type errors matching
+   * schema v1, instead of slipping through the config index
+   * signature as `unknown`.
+   */
+  export type VaelEnvSchemaVersionFields =
+    | { schemaVersion?: 1; schema_version?: never }
+    | { schema_version?: 1; schemaVersion?: never };
+
+  /**
    * Shared portable config object. `project`, `env` and `packages` are
    * the checked common subset; every other section (`tasks`, `jobs`,
    * `context`, `vault`/`vaults`, legacy `tools`, …) is a host-owned
    * extension whose shape this module does not define.
    */
-  export interface VaelEnvConfig {
+  export interface VaelEnvConfigBase {
     /** Optional project metadata. */
     project?: VaelEnvProjectConfig;
     /** Environment overrides; portable values are strings. */
@@ -129,6 +209,9 @@ declare module "vael:env" {
     /** Host-owned sections. */
     [section: string]: unknown;
   }
+
+  /** A portable config: the checked base plus the version-marker rule. */
+  export type VaelEnvConfig = VaelEnvConfigBase & VaelEnvSchemaVersionFields;
 
   /** Identity helper: returns `config` unchanged. */
   export function defineConfig<T extends VaelEnvConfig = VaelEnvConfig>(config: T): T;

@@ -2,7 +2,7 @@
 
 Share `vaelenv` declarations between hosts, without sharing a host: ordered entry discovery plus versioned `vael:env` authoring assets, in one dependency-free Rust library.
 
-[![Neotales](https://github.com/neotales/brand/raw/main/assets/logo.png)](https://github.com/neotales/rs-vaelenv)
+[![Neotales](https://github.com/neotales/brand/raw/main/assets/logo.png)](https://github.com/vaelworks/vaelenv)
 
 <!-- badges: crates.io, docs.rs, CI. Add once the repository and first version exist. -->
 
@@ -66,7 +66,10 @@ validator still decides.
 - An adapter must reject a file that mixes a legacy registering module
   with a portable `vael:env` default, rather than discard either;
   legacy-only and portable-only evaluations keep existing host
-  behaviour. See the [host adapter contract](docs/host-adapter-contract.md).
+  behaviour. Detection is by tracking shim loads during evaluation —
+  the identity shim leaves exported values indistinguishable, so
+  provenance is never inferred from a value. See the
+  [host adapter contract](docs/host-adapter-contract.md).
 - Host-only behaviours (Vaelget's symlink skipping and named-export
   precedence, Vaelhearth's search order, overlays and lossy
   conversion, and more) are enumerated in that contract and must not

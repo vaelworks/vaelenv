@@ -19,8 +19,10 @@
 //! normalization and host policy stay with each consuming host — see
 //! `docs/host-adapter-contract.md` in the repository, including the rule
 //! that an adapter must reject a file mixing a legacy registering
-//! module with a portable `vael:env` default rather than silently
-//! discard either, and must preserve its host-only behaviours.
+//! module with a portable default — detected by tracking module loads
+//! during evaluation, never by inspecting the exported value, which
+//! the identity helpers leave indistinguishable — rather than
+//! silently discard either, and must preserve its host-only behaviours.
 //!
 //! Schema or type acceptance does not imply host acceptance: the schema
 //! is the checked common subset, and each host keeps its own semantic
@@ -39,16 +41,23 @@
 //!
 //! use vaelenv::{EntryNames, Format};
 //!
+//! // Discovery requires a platform-absolute directory on every OS:
+//! // a Unix-style `/project` is root-relative, not absolute, on Windows.
+//! let root = if cfg!(windows) {
+//!     PathBuf::from("C:\\")
+//! } else {
+//!     PathBuf::from("/")
+//! };
 //! // A caller-owned snapshot: these candidates "exist" as regular files.
-//! let existing: HashSet<PathBuf> = [PathBuf::from("/project/vaelenv.toml")].into_iter().collect();
+//! let existing: HashSet<PathBuf> = [root.join("vaelenv.toml")].into_iter().collect();
 //! let probe = |path: &Path| -> io::Result<bool> { Ok(existing.contains(path)) };
 //!
 //! // vaelenv.vts/.ts are missing (skipped), vaelenv.toml is eligible.
 //! let entry = EntryNames::PORTABLE_V1
-//!     .in_dir(Path::new("/project"), probe)
+//!     .in_dir(&root, probe)
 //!     .expect("probe does not fail")
 //!     .expect("vaelenv.toml exists");
-//! assert_eq!(entry.path, Path::new("/project/vaelenv.toml"));
+//! assert_eq!(entry.path, root.join("vaelenv.toml"));
 //! assert_eq!(entry.format, Format::Toml);
 //! ```
 //!
@@ -68,9 +77,9 @@
 //!     (".vaelenv", Format::Dotenv),
 //! ])
 //! .expect("table is valid");
-//! assert_eq!(names.classify(Path::new("/p/.vaelenv")), Some(Format::Dotenv));
+//! assert_eq!(names.classify(Path::new("p/.vaelenv")), Some(Format::Dotenv));
 //! // Suffix alone never classifies:
-//! assert_eq!(names.classify(Path::new("/p/other.toml")), None);
+//! assert_eq!(names.classify(Path::new("p/other.toml")), None);
 //! ```
 
 #![forbid(unsafe_code)]

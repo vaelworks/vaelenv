@@ -59,6 +59,20 @@ fn dts_asset_declares_the_vael_env_module_once() {
         "VaelEnvPackageSpec",
         "\"project\" | \"user\" | \"machine\"",
         "\"present\" | \"latest\"",
+        // Statically encoded schema conflicts: version marker, alias
+        // pairs, exclusive source forms, nonempty os list.
+        "VaelEnvSchemaVersionFields",
+        "schemaVersion?: 1",
+        "schema_version?: never",
+        "VaelEnvPackageScopeFields",
+        "target?: never",
+        "scope?: never",
+        "VaelEnvPackageSourceFields",
+        "provider?: never",
+        "package?: never",
+        "path?: never",
+        "registry?: never",
+        "readonly [VaelEnvTargetOs, ...VaelEnvTargetOs[]]",
     ] {
         assert!(MODULE_DTS.contains(marker), "d.ts missing {marker}");
     }
@@ -138,6 +152,49 @@ fn schema_fixture_corpus_has_expected_positive_and_negative_files() {
     assert!(fixture_text("negative", "packages-null.json").contains("\"packages\": null"));
     assert!(fixture_text("negative", "packages-scope-and-target.json").contains("\"target\""));
     assert!(fixture_text("negative", "packages-source-plus-flat.json").contains("\"source\""));
+}
+
+#[test]
+fn negative_type_fixture_pairs_statically_expressible_schema_negatives() {
+    // Each paired JSON negative must be named by the TS negative
+    // fixture, whose @ts-expect-error directives make a real checker
+    // fail if the types ever start accepting the statement. (Running
+    // the checker itself is an external gate; see the fixtures README.
+    // This test pins the pairing so a fixture cannot silently unpair.)
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let negative_ts =
+        fs::read_to_string(root.join("types/negative.ts")).expect("negative types fixture");
+    let directives = negative_ts.matches("@ts-expect-error").count();
+    assert!(
+        directives >= 15,
+        "expected >=15 @ts-expect-error lines, got {directives}"
+    );
+    for paired in [
+        "packages-scope-and-target.json",
+        "packages-source-plus-flat.json",
+        "packages-provider-nonvpkg-with-path.json",
+        "packages-source-ospm-missing-package.json",
+        "packages-source-unknown-type.json",
+        "schema-version-2.json",
+        "schema-version-both-aliases.json",
+        "packages-ensure-absent.json",
+        "packages-scope-global.json",
+        "packages-detailed-unknown-field.json",
+        "env-nonstring-value.json",
+        "packages-null.json",
+        "packages-os-empty-list.json",
+        "packages-os-unknown.json",
+        "packages-item-number.json",
+    ] {
+        assert!(
+            negative_ts.contains(paired),
+            "negative.ts does not name paired fixture {paired}"
+        );
+        assert!(
+            fixture_dir("negative").join(paired).exists(),
+            "paired schema fixture {paired} missing"
+        );
+    }
 }
 
 #[test]
