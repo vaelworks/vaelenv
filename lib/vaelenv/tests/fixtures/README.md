@@ -5,7 +5,7 @@
 Positive fixtures (must validate against `SCHEMA_V1_JSON`) and negative
 fixtures (must fail, each for the single reason its filename states).
 The full contract is in `docs/schema-v1.md` at the repository root,
-including the validation command. The Rust test suite only checks the
+including the validation command. The Blood test suite only checks the
 corpus shape and key distinctions; schema validation itself is run
 with an external draft 2020-12 validator, as documented there.
 
@@ -19,8 +19,8 @@ shape preserves references.
 Run it with Deno or Bun in place:
 
 ```sh
-deno run vaelenv/tests/fixtures/esm/portable.mjs
-bun vaelenv/tests/fixtures/esm/portable.mjs
+deno run lib/vaelenv/tests/fixtures/esm/portable.mjs
+bun lib/vaelenv/tests/fixtures/esm/portable.mjs
 ```
 
 With Node, run it from a `{"type":"module"}` context (assets are `.js`

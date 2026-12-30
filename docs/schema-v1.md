@@ -146,14 +146,14 @@ the root is open by design.
 
 ## Fixtures
 
-`vaelenv/tests/fixtures/schema-v1/positive/` must all validate;
+`lib/vaelenv/tests/fixtures/schema-v1/positive/` must all validate;
 `negative/` must all fail, each for the single reason its name states.
 Validate with any draft 2020-12 validator, for example Python:
 
 ```sh
 python3 - <<'PY'
 import json, pathlib, jsonschema
-root = pathlib.Path("vaelenv")
+root = pathlib.Path("lib/vaelenv")
 schema = json.loads((root / "assets/vaelenv.schema-v1.json").read_text())
 validator = jsonschema.Draft202012Validator(schema)
 for kind, expect_valid in [("positive", True), ("negative", False)]:

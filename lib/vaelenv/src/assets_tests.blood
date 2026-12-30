@@ -1,0 +1,185 @@
+namespace vaelenv;
+
+priv fn helper_names() -> Vec<str> {
+    [
+        "defineConfig",
+        "defineProject",
+        "definePackages",
+        "defineTask",
+        "defineJob",
+        "defineContext",
+        "defineEnv",
+        "defineVault",
+    ]
+}
+
+priv fn count_occurrences(haystack: str, needle: str) -> u64 {
+    if needle.is_empty() {
+        return 0
+    }
+    let count: u64 = 0
+    let offset: u64 = 0
+    loop {
+        let pos = haystack.find_from(needle, offset) catch {
+            NotFound {} => return count,
+        }
+        count += 1
+        offset = pos + needle.len()
+    }
+}
+
+priv fn asset_path(rel: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let direct = std.path.join("lib/vaelenv", rel)
+    if std.sys.Fs.exists(direct)? {
+        direct
+    } else {
+        rel.clone()
+    }
+}
+
+test "module specifier is vael:env" {
+    assert MODULE_SPECIFIER == "vael:env"
+}
+
+test "embedded assets match files on disk byte-for-byte" {
+    provide { std.sys.Host } {
+        let js_disk = std.sys.Fs.read_text(asset_path("assets/vael-env.js")?)?
+        let dts_disk = std.sys.Fs.read_text(asset_path("assets/vael-env.d.ts")?)?
+        let schema_disk = std.sys.Fs.read_text(asset_path("assets/vaelenv.schema-v1.json")?)?
+        assert MODULE_JS == js_disk
+        assert MODULE_DTS == dts_disk
+        assert SCHEMA_V1_JSON == schema_disk
+    }
+}
+
+test "esm asset is inert identity shim with frozen default" {
+    for helper in helper_names() {
+        let decl = "export const $helper = identity;"
+        assert MODULE_JS.contains(decl)
+        assert MODULE_DTS.contains(helper)
+    }
+    assert MODULE_JS.contains("export default Object.freeze({")
+    assert MODULE_JS.contains("const identity = (value) => value;")
+    for forbidden in ["globalThis", "process.", "require(", "import("] {
+        assert !MODULE_JS.contains(forbidden)
+    }
+}
+
+test "dts asset declares the vael:env module once" {
+    assert count_occurrences(MODULE_DTS, "declare module \"vael:env\"") == 1
+    assert MODULE_DTS.contains("export default _default;")
+    for helper in helper_names() {
+        assert MODULE_DTS.contains("export function $helper")
+    }
+    let markers: Vec<str> = [
+        "VaelEnvConfig",
+        "VaelEnvPackages",
+        "VaelEnvPackageSpec",
+        "\"project\" | \"user\" | \"machine\"",
+        "\"present\" | \"latest\"",
+        "VaelEnvSchemaVersionFields",
+        "schemaVersion?: 1",
+        "schema_version?: never",
+        "VaelEnvPackageScopeFields",
+        "target?: never",
+        "scope?: never",
+        "VaelEnvPackageSourceFields",
+        "provider?: never",
+        "package?: never",
+        "path?: never",
+        "registry?: never",
+        "readonly [VaelEnvTargetOs, ...VaelEnvTargetOs[]]",
+    ]
+    for marker in markers {
+        assert MODULE_DTS.contains(marker)
+    }
+}
+
+test "schema asset is versioned draft 2020-12 with checked packages" {
+    let markers: Vec<str> = [
+        r#""$schema": "https://json-schema.org/draft/2020-12/schema""#,
+        r#""$defs""#,
+        r#""packages""#,
+        r#""packageSpec""#,
+        r#""additionalProperties": false"#,
+    ]
+    for marker in markers {
+        assert SCHEMA_V1_JSON.contains(marker)
+    }
+}
+
+test "schema fixture corpus has expected positive and negative files" {
+    provide { std.sys.Host } {
+        let pos_dir = asset_path("tests/fixtures/schema-v1/positive")?
+        let neg_dir = asset_path("tests/fixtures/schema-v1/negative")?
+        let pos_entries = std.sys.Fs.list(pos_dir)?
+        let neg_entries = std.sys.Fs.list(neg_dir)?
+        assert pos_entries.len() >= 10
+        assert neg_entries.len() >= 15
+
+        for entry in pos_entries {
+            assert entry.name.ends_with(".json")
+            let text = std.sys.Fs.read_text(std.path.join(pos_dir, entry.name))?
+            assert !text.trim().is_empty()
+        }
+        for entry in neg_entries {
+            assert entry.name.ends_with(".json")
+            let text = std.sys.Fs.read_text(std.path.join(neg_dir, entry.name))?
+            assert !text.trim().is_empty()
+        }
+
+        let minimal = std.sys.Fs.read_text(std.path.join(pos_dir, "minimal.json"))?
+        assert minimal.trim() == "{}"
+        let empty_list = std.sys.Fs.read_text(std.path.join(pos_dir, "empty-packages-list.json"))?
+        assert empty_list.contains("\"packages\": []")
+        let pkgs_null = std.sys.Fs.read_text(std.path.join(neg_dir, "packages-null.json"))?
+        assert pkgs_null.contains("\"packages\": null")
+        let scope_target = std.sys.Fs.read_text(std.path.join(neg_dir, "packages-scope-and-target.json"))?
+        assert scope_target.contains("\"target\"")
+        let src_flat = std.sys.Fs.read_text(std.path.join(neg_dir, "packages-source-plus-flat.json"))?
+        assert src_flat.contains("\"source\"")
+    }
+}
+
+test "negative type fixture pairs statically expressible schema negatives" {
+    provide { std.sys.Host } {
+        let neg_ts = std.sys.Fs.read_text(asset_path("tests/fixtures/types/negative.ts")?)?
+        let directives = count_occurrences(neg_ts, "@ts-expect-error")
+        assert directives >= 15
+        let neg_dir = asset_path("tests/fixtures/schema-v1/negative")?
+        let paired: Vec<str> = [
+            "packages-scope-and-target.json",
+            "packages-source-plus-flat.json",
+            "packages-provider-nonvpkg-with-path.json",
+            "packages-source-ospm-missing-package.json",
+            "packages-source-unknown-type.json",
+            "schema-version-2.json",
+            "schema-version-both-aliases.json",
+            "packages-ensure-absent.json",
+            "packages-scope-global.json",
+            "packages-detailed-unknown-field.json",
+            "env-nonstring-value.json",
+            "packages-null.json",
+            "packages-os-empty-list.json",
+            "packages-os-unknown.json",
+            "packages-item-number.json",
+        ]
+        for name in paired {
+            assert neg_ts.contains(name)
+            assert std.sys.Fs.exists(std.path.join(neg_dir, name))?
+        }
+    }
+}
+
+test "esm and types fixtures exercise all eight helpers" {
+    provide { std.sys.Host } {
+        let esm = std.sys.Fs.read_text(asset_path("tests/fixtures/esm/portable.mjs")?)?
+        let types = std.sys.Fs.read_text(asset_path("tests/fixtures/types/portable.ts")?)?
+        for helper in helper_names() {
+            assert esm.contains(helper)
+            assert types.contains(helper)
+        }
+        assert esm.contains("Object.isFrozen")
+        assert types.contains("from \"vael:env\"")
+    }
+}

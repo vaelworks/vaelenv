@@ -1,0 +1,8 @@
+/// Ordered vaelenv entry discovery and versioned vael:env authoring assets
+/// (inert ESM shim, ambient types, portable JSON schema); no loading or execution.
+Package {
+    name: "vaelenv"
+    version: "0.0.0"
+    caps: []
+    test_caps: [.Env, .Fs]
+}

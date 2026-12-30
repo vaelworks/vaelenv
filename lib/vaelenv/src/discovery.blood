@@ -1,0 +1,505 @@
+namespace vaelenv;
+
+/// File format of a discovered entry.
+///
+/// The format is always stated explicitly next to a basename in an
+/// `EntryNames` table; it is never inferred from a suffix alone. That is
+/// what lets a bare `.vaelenv` file classify as `Format.Dotenv` while an
+/// unrelated `other.toml` classifies as nothing.
+@derive(Copy, Eq, Hash, Ord, Show)
+pub enum Format {
+    /// VaelJS TypeScript (`.vts`).
+    Vts,
+    /// TypeScript (`.ts`).
+    Ts,
+    /// TypeScript ESM (`.mts`).
+    Mts,
+    /// VaelJS JavaScript (`.vjs`).
+    Vjs,
+    /// JavaScript (`.js`).
+    Js,
+    /// JavaScript ESM (`.mjs`).
+    Mjs,
+    /// JSON with comments (`.jsonc`).
+    Jsonc,
+    /// JSON (`.json`).
+    Json,
+    /// TOML (`.toml`).
+    Toml,
+    /// YAML (`.yaml`).
+    Yaml,
+    /// YAML (`.yml`); kept distinct from `Format.Yaml` so table order
+    /// between the two spellings stays visible to callers.
+    Yml,
+    /// Dotenv-style entry (conventionally the bare basename `.vaelenv`).
+    /// A custom table may pair any single basename with this format; the
+    /// pairing, not the name, carries the meaning.
+    Dotenv,
+}
+
+/// Stable lowercase label for diagnostics (`"vts"`, `"ts"`, ..., `"dotenv"`).
+/// The `Format.Dotenv` label is a name, not a file extension.
+pub fn Format.as_str(format: Format) -> str {
+    match format {
+        .Vts => "vts",
+        .Ts => "ts",
+        .Mts => "mts",
+        .Vjs => "vjs",
+        .Js => "js",
+        .Mjs => "mjs",
+        .Jsonc => "jsonc",
+        .Json => "json",
+        .Toml => "toml",
+        .Yaml => "yaml",
+        .Yml => "yml",
+        .Dotenv => "dotenv",
+    }
+}
+
+/// Conventional file extension for this format, or `.None` for
+/// `Format.Dotenv`, which has no extension.
+///
+/// This is a lookup for callers building their own tables;
+/// `EntryNames.classify` never derives a format from an extension.
+pub fn Format.extension(format: Format) -> Option<str> {
+    match format {
+        .Vts => .Some("vts"),
+        .Ts => .Some("ts"),
+        .Mts => .Some("mts"),
+        .Vjs => .Some("vjs"),
+        .Js => .Some("js"),
+        .Mjs => .Some("mjs"),
+        .Jsonc => .Some("jsonc"),
+        .Json => .Some("json"),
+        .Toml => .Some("toml"),
+        .Yaml => .Some("yaml"),
+        .Yml => .Some("yml"),
+        .Dotenv => .None,
+    }
+}
+
+/// Format conventionally written with `extension`, if any.
+/// `Format.Dotenv` has no extension and is never returned here.
+pub fn Format.from_extension(extension: str) -> Option<Format> {
+    match extension {
+        "vts" => .Some(.Vts),
+        "ts" => .Some(.Ts),
+        "mts" => .Some(.Mts),
+        "vjs" => .Some(.Vjs),
+        "js" => .Some(.Js),
+        "mjs" => .Some(.Mjs),
+        "jsonc" => .Some(.Jsonc),
+        "json" => .Some(.Json),
+        "toml" => .Some(.Toml),
+        "yaml" => .Some(.Yaml),
+        "yml" => .Some(.Yml),
+        _ => .None,
+    }
+}
+
+/// One `(basename, format)` pair in an `EntryNames` table.
+///
+/// Constructing a single spec does not validate it; validation (nonempty,
+/// single basename, uniqueness in context) happens in `EntryNames.new`.
+@derive(Eq, Hash, Show)
+pub struct EntrySpec {
+    priv basename_val: str,
+    priv format_val: Format,
+}
+
+/// Construct a spec pairing `basename` with `format`.
+pub fn EntrySpec.new(basename: str, format: Format) -> EntrySpec {
+    EntrySpec {
+        basename_val: basename.clone(),
+        format_val: format,
+    }
+}
+
+/// The single basename, without any directory component.
+pub fn EntrySpec.basename(spec: EntrySpec) -> str {
+    spec.basename_val.clone()
+}
+
+/// The format paired with `basename`.
+pub fn EntrySpec.format(spec: EntrySpec) -> Format {
+    spec.format_val
+}
+
+/// Why an `EntryNames` table was rejected.
+@derive(Eq, Show)
+pub enum EntryNamesError {
+    /// The table is empty; discovery would never match anything.
+    Empty,
+    /// A basename is empty, is `.`/`..`, contains a path separator or a
+    /// control character, or is otherwise not a single basename.
+    InvalidBasename {
+        /// The offending basename as supplied.
+        basename: str,
+        /// Why it is not a single basename.
+        reason: str,
+    },
+    /// The same basename appears twice; order between them is meaningless.
+    Duplicate {
+        /// The duplicated basename.
+        basename: str,
+    },
+}
+
+/// A discovered entry: the directory that was searched, the candidate
+/// path within it, and the format paired with its basename.
+///
+/// Discovery is not authorization: holding an `Entry` proves only that
+/// `probe` returned `.Ok(true)` for this path at probe time.
+@derive(Eq, Show)
+pub struct Entry {
+    /// Directory searched (the lexical ancestor for `find_up` hits).
+    pub root: str,
+    /// `root` joined with the matched basename, lexically.
+    pub path: str,
+    /// Format paired with the matched basename in the table.
+    pub format: Format,
+}
+
+/// Basename of `entry.path`. Discovered entries always have one.
+pub fn Entry.basename(entry: Entry) -> str {
+    let res = try std.path.file_name_in(std.path.host_flavor(), entry.path)
+    match res {
+        .Ok(name) => name,
+        .Err(_) => "",
+    }
+}
+
+/// Stable classification of a `DiscoveryError` for callers that match on
+/// kind rather than on the concrete variant.
+@derive(Copy, Eq, Hash, Show)
+pub enum DiscoveryErrorKind {
+    /// The search directory was not absolute.
+    RelativePath,
+    /// The probe failed with a non-`NotFound` error.
+    Probe,
+}
+
+/// Why a discovery search stopped with an error.
+///
+/// Both variants carry the offending path so callers can report or handle
+/// the exact candidate; no logging happens here.
+@derive(Eq, Show)
+pub enum DiscoveryError {
+    /// The directory passed to `in_dir`/`find_up` was not absolute.
+    /// Discovery never falls back to the process current directory.
+    RelativePath {
+        /// The relative directory as supplied.
+        path: str,
+    },
+    /// The probe returned an error other than `NotFound` for a candidate.
+    /// (`NotFound` and `.Ok(false)` both simply continue the search.)
+    Probe {
+        /// Candidate path that was being probed.
+        path: str,
+        /// Underlying probe error, preserved as the cause.
+        source: std.sys.IoError,
+    },
+}
+
+/// Stable kind of this error.
+pub fn DiscoveryError.kind(err: DiscoveryError) -> DiscoveryErrorKind {
+    match err {
+        .RelativePath { .. } => .RelativePath,
+        .Probe { .. } => .Probe,
+    }
+}
+
+/// Path the error is about: the relative directory, or the candidate
+/// whose probe failed.
+pub fn DiscoveryError.path(err: DiscoveryError) -> str {
+    match err {
+        .RelativePath { path } => path.clone(),
+        .Probe { path, .. } => path.clone(),
+    }
+}
+
+/// Underlying probe error, when this is a `DiscoveryError.Probe`.
+pub fn DiscoveryError.source(err: DiscoveryError) -> Option<std.sys.IoError> {
+    match err {
+        .RelativePath { .. } => .None,
+        .Probe { source, .. } => .Some(source.clone()),
+    }
+}
+
+/// An ordered, validated table of `(basename, format)` pairs.
+///
+/// Priority is the order of the table: within one directory the first
+/// eligible name wins. Use `EntryNames.portable_v1()` for the ten
+/// portable Vaelget names, or build a host-specific table (for example a
+/// table ending in `EntrySpec.new(".vaelenv", .Dotenv)`) with
+/// `EntryNames.new`. Adapters keep their existing tables; this type
+/// only validates and probes them.
+@derive(Eq, Show)
+pub struct EntryNames {
+    priv entries_val: Vec<EntrySpec>,
+}
+
+/// The ten portable v1 names, in order: `vaelenv` then `.vaelenv` for
+/// each suffix `vts`, `ts`, `toml`, `yaml`, `yml`.
+///
+/// This is a named table, not a host default: hosts with other name
+/// orders, broader explicit extensions or other formats keep their own
+/// tables (see `docs/host-adapter-contract.md`).
+pub fn EntryNames.portable_v1() -> EntryNames {
+    EntryNames {
+        entries_val: [
+            EntrySpec.new("vaelenv.vts", .Vts),
+            EntrySpec.new(".vaelenv.vts", .Vts),
+            EntrySpec.new("vaelenv.ts", .Ts),
+            EntrySpec.new(".vaelenv.ts", .Ts),
+            EntrySpec.new("vaelenv.toml", .Toml),
+            EntrySpec.new(".vaelenv.toml", .Toml),
+            EntrySpec.new("vaelenv.yaml", .Yaml),
+            EntrySpec.new(".vaelenv.yaml", .Yaml),
+            EntrySpec.new("vaelenv.yml", .Yml),
+            EntrySpec.new(".vaelenv.yml", .Yml),
+        ],
+    }
+}
+
+/// Build and validate a table from ordered `EntrySpec` pairs.
+///
+/// Rejects an empty table, duplicate basenames, and any basename that
+/// is empty, `.`/`..`, or contains `/`, `\` or a control character
+/// (a single basename on every platform, never a path).
+pub fn EntryNames.new(move entries: Vec<EntrySpec>) -> EntryNames fails { EntryNamesError } {
+    if entries.is_empty() {
+        fail .Empty
+    }
+    let count = entries.len()
+    for i in 0..count {
+        let name = entries[i].basename_val.clone()
+        validate_basename(name)?
+        for j in 0..i {
+            if entries[j].basename_val == name {
+                fail .Duplicate { basename: name }
+            }
+        }
+    }
+    EntryNames { entries_val: entries }
+}
+
+/// The validated pairs, in priority order.
+pub fn EntryNames.entries(names: EntryNames) -> [EntrySpec] {
+    names.entries_val.view_of()
+}
+
+/// Number of names in the table (never zero after validation).
+pub fn EntryNames.len(names: EntryNames) -> u64 {
+    names.entries_val.len()
+}
+
+/// Whether the table is empty. Validated tables never are; this exists
+/// for `len()` symmetry.
+pub fn EntryNames.is_empty(names: EntryNames) -> bool {
+    names.entries_val.is_empty()
+}
+
+/// Format paired with `path`'s basename, if that exact basename is in
+/// the table.
+///
+/// Matching is by basename only — never by suffix — so `other.toml`
+/// does not classify, and a custom `(".vaelenv", .Dotenv)` pair
+/// classifies a bare `.vaelenv` file.
+pub fn EntryNames.classify(names: EntryNames, path: str) -> Option<Format> {
+    let name = std.path.file_name_in(std.path.host_flavor(), path) catch {
+        NotFound {} => return .None,
+    }
+    for spec in names.entries_val {
+        if spec.basename_val == name {
+            return .Some(spec.format_val)
+        }
+    }
+    .None
+}
+
+/// First eligible entry directly in `directory`, probing names in
+/// table order, or `.None` if no candidate is eligible.
+///
+/// `directory` must be platform-absolute; it is used lexically (no
+/// canonicalization, no implicit current directory).
+///
+/// `probe` decides eligibility of each candidate path and returns
+/// `.Ok(false)` for anything that is not an eligible regular file
+/// (missing files may also be reported as `.Ok(false)`; an `IoError`
+/// with `kind == .NotFound` is likewise treated as "not eligible" and
+/// search continues). Any probe returning `.Ok(true)` wins immediately.
+/// Other probe errors stop the search and fail with
+/// `DiscoveryError.Probe` carrying the candidate path.
+pub fn EntryNames.in_dir(
+    names: EntryNames,
+    directory: str,
+    probe: str -> Result<bool, std.sys.IoError>,
+) -> Option<Entry> fails { DiscoveryError } {
+    names.search_dir(directory, probe)?
+}
+
+/// First eligible entry in `start_directory` or its nearest lexical
+/// ancestor, or `.None` if no ancestor contains an eligible entry.
+///
+/// Ancestors are taken lexically: `..` and `.` components are preserved,
+/// nothing is canonicalized, and the process current directory is never
+/// consulted implicitly. The nearest directory wins over table order in
+/// farther directories; within a directory, table order decides.
+pub fn EntryNames.find_up(
+    names: EntryNames,
+    start_directory: str,
+    probe: str -> Result<bool, std.sys.IoError>,
+) -> Option<Entry> fails { DiscoveryError } {
+    require_absolute(start_directory)?
+    let flavor = std.path.host_flavor()
+    let current = start_directory.clone()
+    loop {
+        if names.search_dir(current, probe)? is .Some(entry) {
+            return .Some(entry)
+        }
+        let next = std.path.parent_in(flavor, current) catch {
+            NotFound {} => return .None,
+        }
+        if next.is_empty() || next == current {
+            return .None
+        }
+        current = next
+    }
+}
+
+priv fn EntryNames.search_dir(
+    names: EntryNames,
+    directory: str,
+    probe: str -> Result<bool, std.sys.IoError>,
+) -> Option<Entry> fails { DiscoveryError } {
+    require_absolute(directory)?
+    let flavor = std.path.host_flavor()
+    for spec in names.entries_val {
+        let candidate = std.path.join_in(flavor, directory, spec.basename_val)
+        match probe(candidate) {
+            .Ok(true) => {
+                return .Some(Entry {
+                    root: directory.clone(),
+                    path: candidate,
+                    format: spec.format_val,
+                })
+            },
+            .Ok(false) => {},
+            .Err(err) if err.kind == .NotFound => {},
+            .Err(source) => {
+                fail .Probe { path: candidate, source }
+            },
+        }
+    }
+    .None
+}
+
+priv fn validate_basename(basename: str) fails { EntryNamesError } {
+    if basename.is_empty() {
+        fail .InvalidBasename {
+            basename: basename.clone(),
+            reason: "basename must not be empty",
+        }
+    }
+    if basename == "." || basename == ".." {
+        fail .InvalidBasename {
+            basename: basename.clone(),
+            reason: "basename must not be '.' or '..'",
+        }
+    }
+    if basename.contains("/") || basename.contains("\\") {
+        fail .InvalidBasename {
+            basename: basename.clone(),
+            reason: "basename must be a single name, not a path (no '/' or '\\')",
+        }
+    }
+    for ch in basename.chars() {
+        if ch < 32u32 || (ch >= 127u32 && ch <= 159u32) {
+            fail .InvalidBasename {
+                basename: basename.clone(),
+                reason: "basename must not contain control characters",
+            }
+        }
+    }
+    let parsed = std.path.file_name_in(std.path.host_flavor(), basename) catch {
+        NotFound {} => {
+            fail .InvalidBasename {
+                basename: basename.clone(),
+                reason: "basename must be a single name, not a path",
+            }
+        },
+    }
+    if parsed != basename {
+        fail .InvalidBasename {
+            basename: basename.clone(),
+            reason: "basename must be a single name, not a path",
+        }
+    }
+}
+
+priv fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+priv fn is_platform_absolute(path: str) -> bool {
+    match std.path.host_flavor() {
+        .Posix => std.path.is_abs(path),
+        .Windows => {
+            let b: [u8] = path
+            // Drive-absolute: `C:\...` or `C:/...`
+            if b.len >= 3u64 && is_ascii_alpha(b[0u64]) && b[1u64] == 58u8 && (b[2u64] == 92u8 || b[2u64] == 47u8) {
+                return true
+            }
+            // UNC / verbatim / device: `\\...` or `//...`
+            if b.len >= 2u64 && ((b[0u64] == 92u8 && b[1u64] == 92u8) || (b[0u64] == 47u8 && b[1u64] == 47u8)) {
+                return true
+            }
+            false
+        },
+    }
+}
+
+priv fn require_absolute(path: str) fails { DiscoveryError } {
+    if !is_platform_absolute(path) {
+        fail .RelativePath { path: path.clone() }
+    }
+}
+
+/// Filesystem probe that accepts only a non-symlink regular file at
+/// `path`, using `std.sys.Fs.lstat` (link leaves are rejected).
+///
+/// Missing paths report `false`; other metadata errors propagate so
+/// discovery surfaces them with the candidate path. This is an
+/// observation helper for adapters that skip symlinks — it authorizes
+/// nothing, and a later open must still verify the exact bytes read.
+pub fn probe_regular_file(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.lstat(path) catch {
+        err => {
+            if err.kind == .NotFound {
+                return false
+            }
+            fail err
+        },
+    }
+    st.kind == .File
+}
+
+/// Filesystem probe that accepts any regular file at `path`, following
+/// symlinks via `std.sys.Fs.stat_follow_os`.
+///
+/// This mirrors adapters that follow file links. It authorizes nothing:
+/// following a link is a host policy decision, and safe loading still
+/// requires the host's own link authorization and byte verification.
+/// Missing paths report `false`; other errors propagate.
+pub fn probe_regular_file_following_links(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch {
+        err => {
+            if err.kind == .NotFound {
+                return false
+            }
+            fail err
+        },
+    }
+    st.kind == .File
+}

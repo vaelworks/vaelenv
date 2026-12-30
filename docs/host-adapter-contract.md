@@ -9,7 +9,7 @@ Runtime and type integration tests belong to that adapter work.
 ## What the library hands an adapter
 
 - Ordered discovery over validated `(basename, format)` tables
-  (`EntryNames::PORTABLE_V1` or a host-owned table), with absolute,
+  (`EntryNames.portable_v1()` or a host-owned table), with absolute,
   lexical search and a caller-supplied probe.
 - `MODULE_SPECIFIER` (`"vael:env"`), `MODULE_JS` (inert identity ESM),
   `MODULE_DTS` (standalone ambient types, to be included once in a
@@ -151,7 +151,7 @@ rather than under-detects, and its remaining blind spots are explicit.
   choosing the fallback must ship it as an explicit, release-noted
   cutover, tested against genuinely mixed files *and* legacy-only
   register-plus-default files before enabling it.
-- Adapter acceptance tests (host phase, not this crate) must cover
+- Adapter acceptance tests (host phase, not this package) must cover
   both genuinely mixed files (shim loaded + registration + default,
   including via a helper module) and legacy-only files (registration
   with ignored default and no shim in the graph), through the real
@@ -185,7 +185,7 @@ swallowing the new error quietly.
 ## Host-only behaviours that must not disappear
 
 Portable names are not a drop-in replacement for either host, and
-adopting this crate must not change these behaviours:
+adopting this package must not change these behaviours:
 
 ### Vaelget
 
@@ -244,4 +244,4 @@ adopting this crate must not change these behaviours:
   and environment selection; selection alone is not workload
   isolation.
 
-None of the above is implemented or claimed by this crate.
+None of the above is implemented or claimed by this package.

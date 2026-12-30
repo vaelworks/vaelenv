@@ -1,25 +1,30 @@
-# rs-vaelenv
+# vaelenv
 
-Share `vaelenv` declarations between hosts, without sharing a host: ordered entry discovery plus versioned `vael:env` authoring assets, in one dependency-free Rust library.
+Share `vaelenv` declarations between hosts, without sharing a host: ordered entry discovery plus versioned `vael:env` authoring assets, in one dependency-free Blood library.
 
 [![Neotales](https://github.com/neotales/brand/raw/main/assets/logo.png)](https://github.com/vaelworks/vaelenv)
 
-<!-- badges: crates.io, docs.rs, CI. Add once the repository and first version exist. -->
-
 By [x0craft](https://github.com/x0craft).
 
-This repository is a Cargo workspace with a single library crate,
-[`vaelenv`](vaelenv/) (a sibling directory, never `crates/`). There is
-no CLI, no JS engine and no product dependency: hosts such as Vaelget
-and Vaelhearth consume the library independently, each keeping its own
-loading, trust, normalization and policy. A declaration is a request,
-not permission to read the environment, install a package or run code.
+This repository is a Blood workspace (`workspace.blood`) with a single
+library package, [`lib/vaelenv`](lib/vaelenv/). There is no CLI, no JS engine
+and no product dependency: hosts such as Vaelget and Vaelhearth consume
+the library independently, each keeping its own loading, trust,
+normalization and policy. A declaration is a request, not permission to
+read the environment, install a package or run code.
 
 ## Install
 
-```sh
-cargo add vaelenv
+Add `vaelenv` to your `package.blood` via Git:
+
+```blood
+Dep {
+    name: "vaelenv"
+    source: .Git { url: "https://github.com/vaelworks/vaelenv.git", branch: "dev", path: "lib/vaelenv" }
+}
 ```
+
+(Or pin a tag/commit with `blood pkg add github:vaelworks/vaelenv@<tag-or-rev> --path lib/vaelenv`.)
 
 ## What you can do
 
@@ -30,25 +35,16 @@ paths. Missing candidates are skipped; other probe errors stop the
 search with the candidate path attached. A probe result authorizes
 nothing: loading stays yours.
 
-```rust
-use std::path::PathBuf;
+```blood
+let root = match std.path.host_flavor() {
+    .Windows => "C:\\",
+    .Posix => "/",
+}
+let start = std.path.join_in(std.path.host_flavor(), root, "project/sub/dir")
 
-use vaelenv::{probe_regular_file, EntryNames};
-
-// Discovery requires a platform-absolute directory on every OS
-// (a Unix-style "/project" is only root-relative on Windows).
-let root = if cfg!(windows) {
-    PathBuf::from("C:\\")
-} else {
-    PathBuf::from("/")
-};
-
-let entry = EntryNames::PORTABLE_V1
-    .find_up(
-        &root.join("project").join("sub").join("dir"),
-        probe_regular_file,
-    )
-    .expect("probe does not fail");
+let entry = vaelenv.EntryNames.portable_v1().find_up(start) { path =>
+    try vaelenv.probe_regular_file(path)
+}?
 ```
 
 **Author portable declarations.** ✨ `vael:env` is an inert shim: every
@@ -84,7 +80,7 @@ validator still decides.
 - Host-only behaviours (Vaelget's symlink skipping and named-export
   precedence, Vaelhearth's search order, overlays and lossy
   conversion, and more) are enumerated in that contract and must not
-  disappear when a host adopts this crate.
+  disappear when a host adopts this package.
 - Nothing here claims integration with any host. Runtime and type
   integration tests belong to the future adapter work.
 
@@ -92,23 +88,22 @@ validator still decides.
 
 | Path | What it is |
 | --- | --- |
-| [`vaelenv/`](vaelenv/) | The `vaelenv` library crate: discovery, embedded assets, tests and fixtures. |
+| [`lib/vaelenv/`](lib/vaelenv/) | The `vaelenv` Blood library package: discovery, embedded assets, tests and fixtures. |
 | [`docs/schema-v1.md`](docs/schema-v1.md) | The portable common-subset contract and its documented extensions. |
 | [`docs/host-adapter-contract.md`](docs/host-adapter-contract.md) | Ingestion, mixed-source rejection and preserved host behaviours. |
 
 ## Develop
 
-Use Rust 1.100.0 (pinned in `rust-toolchain.toml`). From the workspace
+Use Blood `0.0.26` (pinned in `workspace.blood`). From the workspace
 root:
 
 ```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo test --doc --workspace
+blood check
+blood lint
+blood test
 ```
 
-Work on the `prototypes` branch. See `AGENTS.md`.
+Work on the `dev` branch (the previous Rust implementation is archived at `rust-archive`). See `AGENTS.md`.
 
 ## Licence
 

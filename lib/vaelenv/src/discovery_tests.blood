@@ -1,0 +1,264 @@
+namespace vaelenv;
+
+priv fn abs_root() -> str {
+    match std.path.host_flavor() {
+        .Windows => "C:\\",
+        .Posix => "/",
+    }
+}
+
+priv fn abs(segments: Vec<str>) -> str {
+    let flavor = std.path.host_flavor()
+    let path = abs_root()
+    for seg in segments {
+        path = std.path.join_in(flavor, path, seg)
+    }
+    path
+}
+
+priv fn io_not_found(path: str) -> std.sys.IoError {
+    std.sys.IoError { kind: .NotFound, path: path.clone() }
+}
+
+priv fn io_denied(path: str) -> std.sys.IoError {
+    std.sys.IoError { kind: .Denied, path: path.clone() }
+}
+
+test "portable_v1 is the ten ordered names" {
+    let expected: Vec<EntrySpec> = [
+        EntrySpec.new("vaelenv.vts", .Vts),
+        EntrySpec.new(".vaelenv.vts", .Vts),
+        EntrySpec.new("vaelenv.ts", .Ts),
+        EntrySpec.new(".vaelenv.ts", .Ts),
+        EntrySpec.new("vaelenv.toml", .Toml),
+        EntrySpec.new(".vaelenv.toml", .Toml),
+        EntrySpec.new("vaelenv.yaml", .Yaml),
+        EntrySpec.new(".vaelenv.yaml", .Yaml),
+        EntrySpec.new("vaelenv.yml", .Yml),
+        EntrySpec.new(".vaelenv.yml", .Yml),
+    ]
+    let names = EntryNames.portable_v1()
+    assert names.len() == 10
+    assert !names.is_empty()
+    let entries = names.entries()
+    assert entries.len == 10
+    for i in 0..10 {
+        assert entries[i].basename() == expected[i].basename()
+        assert entries[i].format() == expected[i].format()
+    }
+}
+
+test "classify matches basename not suffix" {
+    let names = EntryNames.portable_v1()
+    assert names.classify(abs(["x", "vaelenv.toml"])) == .Some(.Toml)
+    assert names.classify(abs(["x", ".vaelenv.yml"])) == .Some(.Yml)
+    assert names.classify(abs(["x", "other.toml"])) == .None
+    assert names.classify(abs(["x", "vaelenv.toml.bak"])) == .None
+    assert names.classify(abs(["x", "vaelenv"])) == .None
+    assert names.classify(abs_root()) == .None
+    assert names.classify(abs(["x", ".vaelenv"])) == .None
+}
+
+test "custom table classifies dotenv by pairing" {
+    let names = EntryNames.new([
+        EntrySpec.new("vaelenv.yaml", .Yaml),
+        EntrySpec.new(".vaelenv", .Dotenv),
+    ])?
+    assert names.classify("p/.vaelenv") == .Some(.Dotenv)
+    assert names.classify("p/vaelenv.yaml") == .Some(.Yaml)
+    assert names.classify("p/plain.env") == .None
+    assert Format.Dotenv.extension() == .None
+    assert Format.Dotenv.as_str() == "dotenv"
+    assert Format.from_extension("dotenv") == .None
+    assert Format.from_extension("jsonc") == .Some(.Jsonc)
+}
+
+test "new rejects invalid tables" {
+    let empty_res = try EntryNames.new([])
+    assert empty_res == .Err(.Empty)
+
+    let dup_res = try EntryNames.new([
+        EntrySpec.new("vaelenv.toml", .Toml),
+        EntrySpec.new("vaelenv.toml", .Yaml),
+    ])
+    assert dup_res == .Err(.Duplicate { basename: "vaelenv.toml" })
+
+    let bad_names: Vec<str> = [
+        "",
+        ".",
+        "..",
+        "dir/vaelenv.toml",
+        "dir\\vaelenv.toml",
+        "/abs.toml",
+        "a\nb",
+    ]
+    for bad in bad_names {
+        let res = try EntryNames.new([EntrySpec.new(bad, .Toml)])
+        assert res is .Err(.InvalidBasename { .. })
+    }
+    let nul_name = std.text.from_utf8([97u8, 0u8, 98u8])?
+    let nul_res = try EntryNames.new([EntrySpec.new(nul_name, .Toml)])
+    assert nul_res is .Err(.InvalidBasename { .. })
+}
+
+test "in_dir missing first candidate continues" {
+    let probed: Vec<str> = []
+    let project = abs(["project"])
+    let entry = EntryNames.portable_v1().in_dir(project) { path =>
+        probed.push(path.clone())
+        let name_res = try std.path.file_name_in(std.path.host_flavor(), path)
+        let name = match name_res {
+            .Ok(n) => n,
+            .Err(_) => "",
+        }
+        match name {
+            "vaelenv.vts" => .Err(io_not_found(path)),
+            "vaelenv.toml" => .Ok(true),
+            _ => .Ok(false),
+        }
+    }?
+    let .Some(hit) = entry else { assert false; return }
+    assert hit.root == project
+    assert hit.path == std.path.join_in(std.path.host_flavor(), project, "vaelenv.toml")
+    assert hit.format == .Toml
+    assert hit.basename() == "vaelenv.toml"
+    assert probed.len() == 5
+}
+
+test "in_dir other probe error stops with candidate path" {
+    let probed: Vec<str> = []
+    let project = abs(["project"])
+    let first_candidate = std.path.join_in(std.path.host_flavor(), project, "vaelenv.vts")
+    let res = try EntryNames.portable_v1().in_dir(project) { path =>
+        probed.push(path.clone())
+        .Err(io_denied(path))
+    }
+    let .Err(err) = res else { assert false; return }
+    assert err.kind() == .Probe
+    assert err.path() == first_candidate
+    let .Some(src) = err.source() else { assert false; return }
+    assert src.kind == .Denied
+    assert probed.len() == 1
+    assert probed[0] == first_candidate
+}
+
+test "relative directories are rejected without cwd fallback" {
+    for rel in ["project", ".", ""] {
+        let res1 = try EntryNames.portable_v1().in_dir(rel) { _ => .Ok(true) }
+        let .Err(err1) = res1 else { assert false; return }
+        assert err1.kind() == .RelativePath
+        assert err1.path() == rel
+
+        let res2 = try EntryNames.portable_v1().find_up(rel) { _ => .Ok(true) }
+        let .Err(err2) = res2 else { assert false; return }
+        assert err2.kind() == .RelativePath
+        assert err2.path() == rel
+    }
+}
+
+test "find_up nearest directory wins over table order" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vaelenv-nearest-")?
+        defer { let _ = try std.r#test.TempDir.close(move tmp) }
+        let root = tmp.path()
+        let flavor = std.path.host_flavor()
+        let child_dir = std.path.join_in(flavor, root, "child")
+        std.sys.Fs.make_dir_all(child_dir)?
+        std.sys.write_text(std.path.join_in(flavor, root, "vaelenv.vts"), "export default {}\n")?
+        let child_entry = std.path.join_in(flavor, child_dir, "vaelenv.yml")
+        std.sys.write_text(child_entry, "packages: []\n")?
+
+        let hit = EntryNames.portable_v1().find_up(child_dir) { p =>
+            try probe_regular_file(p)
+        }?
+        let .Some(entry) = hit else { assert false; return }
+        assert entry.path == child_entry
+        assert entry.root == child_dir
+        assert entry.format == .Yml
+    }
+}
+
+test "find_up climbs to parent when child has no entry" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vaelenv-climb-")?
+        defer { let _ = try std.r#test.TempDir.close(move tmp) }
+        let root = tmp.path()
+        let flavor = std.path.host_flavor()
+        let parent_entry = std.path.join_in(flavor, root, "vaelenv.yaml")
+        std.sys.write_text(parent_entry, "packages: []\n")?
+        let nested = std.path.join_in(flavor, std.path.join_in(flavor, root, "a"), "b")
+        std.sys.Fs.make_dir_all(nested)?
+
+        let hit = EntryNames.portable_v1().find_up(nested) { p =>
+            try probe_regular_file(p)
+        }?
+        let .Some(entry) = hit else { assert false; return }
+        assert entry.path == parent_entry
+        assert entry.root == root
+    }
+}
+
+test "find_up is lexical and preserves dotdot" {
+    let target = abs(["a", "b", "..", "vaelenv.toml"])
+    let existing: Set<str> = Set.new()
+    existing.insert(target.clone())
+    let hit = EntryNames.portable_v1().find_up(abs(["a", "b", "..", "c"])) { p =>
+        .Ok(existing.contains(p))
+    }?
+    let .Some(entry) = hit else { assert false; return }
+    assert entry.root == abs(["a", "b", ".."])
+    assert entry.path == target
+}
+
+test "find_up no hit probes every name in every ancestor" {
+    let calls: u64 = 0
+    let hit = EntryNames.portable_v1().find_up(abs(["x", "y"])) { _ =>
+        calls += 1
+        .Ok(false)
+    }?
+    assert hit == .None
+    assert calls == 30
+}
+
+test "table order decides within a directory" {
+    let names = EntryNames.new([
+        EntrySpec.new("zzz.toml", .Toml),
+        EntrySpec.new("aaa.yaml", .Yaml),
+    ])?
+    let dir = abs(["p"])
+    let flavor = std.path.host_flavor()
+    let existing: Set<str> = Set.new()
+    existing.insert(std.path.join_in(flavor, dir, "aaa.yaml"))
+    existing.insert(std.path.join_in(flavor, dir, "zzz.toml"))
+    let hit = names.in_dir(dir) { p => .Ok(existing.contains(p)) }?
+    let .Some(entry) = hit else { assert false; return }
+    assert entry.path == std.path.join_in(flavor, dir, "zzz.toml")
+    assert entry.format == .Toml
+}
+
+test "filesystem probes distinguish regular dir missing and symlink" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("vaelenv-probes-")?
+        defer { let _ = try std.r#test.TempDir.close(move tmp) }
+        let root = tmp.path()
+        let flavor = std.path.host_flavor()
+        let regular = std.path.join_in(flavor, root, "vaelenv.toml")
+        std.sys.write_text(regular, "packages = []\n")?
+        let dir = std.path.join_in(flavor, root, "vaelenv.yaml")
+        std.sys.Fs.make_dir_all(dir)?
+        let missing = std.path.join_in(flavor, root, "vaelenv.vts")
+
+        assert probe_regular_file(regular)?
+        assert !probe_regular_file(dir)?
+        assert !probe_regular_file(missing)?
+        assert probe_regular_file_following_links(regular)?
+        assert !probe_regular_file_following_links(missing)?
+
+        if !(std.os.target() is .Windows) {
+            let link = std.path.join_in(flavor, root, "vaelenv.ts")
+            std.sys.Fs.symlink(regular, link)?
+            assert !probe_regular_file(link)?
+            assert probe_regular_file_following_links(link)?
+        }
+    }
+}
