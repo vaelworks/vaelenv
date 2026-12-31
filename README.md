@@ -94,7 +94,7 @@ validator still decides.
 
 ## Develop
 
-Use Blood `0.0.26` (pinned in `workspace.blood`). From the workspace
+Use Blood `0.0.28` (pinned in `workspace.blood`). From the workspace
 root:
 
 ```sh
